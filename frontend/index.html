@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RentArbiter — Decentralized Rental Deposit Arbitration</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* Palette: "blueprint & brass" — legal meets architectural plans */
+    --ink:#1c2530;          /* ink color of blueprint */
+    --paper:#f3efe6;        /* off-white paper */
+    --paper-2:#e9e3d6;      /* darker paper */
+    --brass:#b3853f;        /* brass — seal of judgment */
+    --brass-soft:#cda86a;
+    --blueprint:#26465e;    /* blueprint blue */
+    --refund:#2f7d5d;       /* tenant refund = green */
+    --award:#9c5a2c;        /* landlord award = orange-brown */
+    --line:#cabfa9;
+    --muted:#6a6657;
+    --danger:#9a3b34;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:'Inter',system-ui,sans-serif;
+    line-height:1.55;
+    background-image:
+      linear-gradient(rgba(38,70,94,.035) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(38,70,94,.035) 1px,transparent 1px);
+    background-size:26px 26px;
+    min-height:100vh;
+  }
+  .wrap{max-width:1060px;margin:0 auto;padding:0 20px 80px}
+
+  /* Header */
+  header{
+    padding:34px 0 26px;border-bottom:2px solid var(--ink);
+    display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;
+  }
+  .brand{display:flex;flex-direction:column;gap:2px}
+  .seal{
+    font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.28em;
+    text-transform:uppercase;color:var(--brass);font-weight:500;
+  }
+  h1{
+    font-family:'Fraunces',serif;font-weight:700;font-size:38px;line-height:1;
+    letter-spacing:-.01em;
+  }
+  .tag{font-size:13.5px;color:var(--muted);margin-top:7px;max-width:430px}
+  .wallet{
+    display:flex;flex-direction:column;align-items:flex-end;gap:8px;
+  }
+  button.connect{
+    font-family:'JetBrains Mono',monospace;font-size:12.5px;letter-spacing:.04em;
+    background:var(--ink);color:var(--paper);border:none;padding:11px 18px;
+    cursor:pointer;border-radius:2px;transition:transform .08s ease,background .15s;
+  }
+  button.connect:hover{background:var(--blueprint)}
+  button.connect:active{transform:translateY(1px)}
+  .addr{font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--muted)}
+
+  /* Thesis strip — signature element: deposit distribution scale visual */
+  .thesis{
+    margin:30px 0 8px;padding:22px 24px;border:1px solid var(--line);
+    background:linear-gradient(180deg,var(--paper) 0%,var(--paper-2) 100%);
+    border-radius:3px;position:relative;overflow:hidden;
+  }
+  .thesis h2{
+    font-family:'Fraunces',serif;font-weight:600;font-size:19px;margin-bottom:4px;
+  }
+  .thesis p{font-size:13.5px;color:var(--muted);max-width:720px}
+  .scale{
+    display:flex;height:10px;margin-top:16px;border:1px solid var(--ink);
+    border-radius:2px;overflow:hidden;
+  }
+  .scale .t{background:repeating-linear-gradient(45deg,var(--refund),var(--refund) 6px,#2b7256 6px,#2b7256 12px);width:50%}
+  .scale .l{background:repeating-linear-gradient(45deg,var(--award),var(--award) 6px,#8c4f24 6px,#8c4f24 12px);width:50%}
+  .scale-labels{display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted);margin-top:6px;letter-spacing:.04em}
+
+  /* Tabs */
+  nav.tabs{display:flex;gap:0;margin:34px 0 0;border-bottom:1px solid var(--line)}
+  nav.tabs button{
+    background:none;border:none;cursor:pointer;font-family:'JetBrains Mono',monospace;
+    font-size:12.5px;letter-spacing:.05em;text-transform:uppercase;
+    padding:13px 18px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;
+  }
+  nav.tabs button.active{color:var(--ink);border-bottom-color:var(--brass)}
+
+  .panel{display:none;padding:30px 0}
+  .panel.active{display:block}
+
+  /* Forms */
+  .card{
+    border:1px solid var(--line);background:rgba(255,255,255,.4);
+    border-radius:3px;padding:24px;margin-bottom:18px;
+  }
+  .card h3{font-family:'Fraunces',serif;font-weight:600;font-size:18px;margin-bottom:4px}
+  .card .sub{font-size:13px;color:var(--muted);margin-bottom:18px}
+  label{display:block;font-size:12px;font-weight:600;letter-spacing:.02em;margin:14px 0 5px;color:var(--ink)}
+  label .hint{font-weight:400;color:var(--muted);font-size:11.5px}
+  input,textarea{
+    width:100%;font-family:'Inter',sans-serif;font-size:14px;color:var(--ink);
+    background:var(--paper);border:1px solid var(--line);border-radius:2px;padding:10px 12px;
+  }
+  input:focus,textarea:focus{outline:2px solid var(--brass-soft);outline-offset:-1px;border-color:var(--brass)}
+  textarea{resize:vertical;min-height:64px;font-family:'JetBrains Mono',monospace;font-size:12.5px}
+  .row{display:flex;gap:14px;flex-wrap:wrap}
+  .row>div{flex:1;min-width:200px}
+  button.act{
+    margin-top:20px;font-family:'JetBrains Mono',monospace;font-size:12.5px;letter-spacing:.05em;
+    text-transform:uppercase;background:var(--brass);color:#fff;border:none;padding:12px 22px;
+    cursor:pointer;border-radius:2px;transition:background .15s,transform .08s;
+  }
+  button.act:hover{background:var(--award)}
+  button.act:active{transform:translateY(1px)}
+  button.act:disabled{background:var(--line);color:var(--muted);cursor:not-allowed}
+  button.ghost{
+    background:none;border:1px solid var(--ink);color:var(--ink);
+  }
+  button.ghost:hover{background:var(--ink);color:var(--paper)}
+
+  /* Lease lookup / verdict */
+  .verdict{border:1px solid var(--ink);border-radius:3px;overflow:hidden;margin-top:18px}
+  .verdict .vhead{
+    background:var(--ink);color:var(--paper);padding:14px 20px;
+    display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;
+  }
+  .verdict .vhead .id{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.06em;color:var(--brass-soft)}
+  .badge{
+    font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+    padding:4px 10px;border-radius:2px;border:1px solid currentColor;
+  }
+  .vbody{padding:22px 20px}
+  .split{display:flex;height:34px;border:1px solid var(--ink);border-radius:2px;overflow:hidden;margin:8px 0 4px;font-family:'JetBrains Mono',monospace;font-size:12px}
+  .split .t{background:var(--refund);color:#fff;display:flex;align-items:center;padding:0 12px}
+  .split .l{background:var(--award);color:#fff;display:flex;align-items:center;justify-content:flex-end;padding:0 12px}
+  .reason{
+    margin-top:16px;padding:16px 18px;background:var(--paper-2);border-left:3px solid var(--brass);
+    border-radius:0 2px 2px 0;font-size:14px;
+  }
+  .reason .rl{font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--brass);margin-bottom:6px}
+  .ev{font-size:12.5px;color:var(--muted);margin-top:4px}
+  .ev a{color:var(--blueprint)}
+
+  /* Status / loading */
+  .status{
+    font-family:'JetBrains Mono',monospace;font-size:12.5px;padding:12px 16px;border-radius:2px;
+    margin-top:16px;display:none;align-items:center;gap:12px;
+  }
+  .status.show{display:flex}
+  .status.work{background:#eef1f3;color:var(--blueprint);border:1px solid #c4d2dc}
+  .status.ok{background:#e7f2ec;color:var(--refund);border:1px solid #b6dcc8}
+  .status.err{background:#f6e9e7;color:var(--danger);border:1px solid #e3c3bf}
+  .spin{width:14px;height:14px;border:2px solid var(--blueprint);border-top-color:transparent;border-radius:50%;animation:s .8s linear infinite;flex-shrink:0}
+  @keyframes s{to{transform:rotate(360deg)}}
+
+  .empty{text-align:center;padding:40px 20px;color:var(--muted);font-size:14px}
+  .mono{font-family:'JetBrains Mono',monospace}
+  footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+  .note{font-size:11.5px;color:var(--muted);margin-top:8px;font-style:italic}
+  @media(max-width:560px){h1{font-size:30px}nav.tabs button{padding:12px 11px;font-size:11px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <span class="seal">Synthetic Jurisdiction · Security Deposits</span>
+      <h1>RentArbiter</h1>
+      <p class="tag">Decentralized rental deposit arbitration on-chain — AI jury reviews evidence, distinguishes normal wear & tear from damage, and splits the deposit.</p>
+    </div>
+    <div class="wallet">
+      <button class="connect" id="connectBtn">Connect Wallet</button>
+      <span class="addr" id="addrLabel"></span>
+    </div>
+  </header>
+
+  <section class="thesis">
+    <h2>The deposit belongs to the tenant — unless damage is clearly proven.</h2>
+    <p>Each dispute is adjudicated by a decentralized AI Jury. Validators directly fetch and review move-in and move-out web evidence links, cross-reference them, and reach consensus when the <em>semantic meaning</em> of the verdict matches — not just its structure.</p>
+    <div class="scale"><div class="t"></div><div class="l"></div></div>
+    <div class="scale-labels"><span>← TENANT REFUND</span><span>LANDLORD AWARD →</span></div>
+  </section>
+
+  <nav class="tabs">
+    <button class="active" data-tab="open">1 · Open Lease</button>
+    <button data-tab="evidence">2 · Move-Out & Evidence</button>
+    <button data-tab="dispute">3 · Resolve Dispute</button>
+    <button data-tab="lookup">Look up Verdict</button>
+  </nav>
+
+  <!-- TAB 1 -->
+  <div class="panel active" id="tab-open">
+    <div class="card">
+      <h3>Open Lease & Escrow Deposit</h3>
+      <p class="sub">The landlord initializes the lease, escrows the deposit, and submits move-in condition evidence.</p>
+      <label>Tenant Wallet Address</label>
+      <input id="o_tenant" placeholder="0x..." />
+      <div class="row">
+        <div>
+          <label>Escrow Deposit Amount <span class="hint">(in native units, sent with transaction)</span></label>
+          <input id="o_deposit" type="number" min="1" placeholder="100000" />
+        </div>
+      </div>
+      <label>Move-in Evidence Link <span class="hint">(publicly viewable image/video/report link)</span></label>
+      <input id="o_url" placeholder="https://..." />
+      <label>Condition Note <span class="hint">(short description)</span></label>
+      <textarea id="o_note" placeholder="e.g., Walls freshly painted, wooden floor scratch-free, kitchen clean."></textarea>
+      <button class="act" id="o_btn">Escrow & Open Lease</button>
+      <div class="status" id="o_status"></div>
+      <p class="note">Must connect wallet as the landlord. The deposit is locked in the contract until the final verdict.</p>
+    </div>
+  </div>
+
+  <!-- TAB 2 -->
+  <div class="panel" id="tab-evidence">
+    <div class="card">
+      <h3>Submit Move-out Evidence</h3>
+      <p class="sub">Either landlord or tenant can submit. Each link represents a record of the property condition upon moving out.</p>
+      <div class="row">
+        <div>
+          <label>Lease ID</label>
+          <input id="e_id" type="number" min="0" placeholder="0" />
+        </div>
+      </div>
+      <label>Move-out Evidence Link</label>
+      <input id="e_url" placeholder="https://..." />
+      <label>Note</label>
+      <textarea id="e_note" placeholder="e.g., A few minor scratches on the floor from normal wear and tear."></textarea>
+      <button class="act" id="e_btn">Submit Move-out Evidence</button>
+      <div class="status" id="e_status"></div>
+    </div>
+  </div>
+
+  <!-- TAB 3 -->
+  <div class="panel" id="tab-dispute">
+    <div class="card">
+      <h3>File a Dispute</h3>
+      <p class="sub">Specify the deduction amount claimed by the landlord. This locks the lease records and prepares them for the AI Jury.</p>
+      <div class="row">
+        <div><label>Lease ID</label><input id="d_id" type="number" min="0" placeholder="0" /></div>
+        <div><label>Claimed Deduction Amount</label><input id="d_ded" type="number" min="0" placeholder="40000" /></div>
+      </div>
+      <button class="act" id="d_btn">File Dispute</button>
+      <div class="status" id="d_status"></div>
+    </div>
+
+    <div class="card">
+      <h3>Convene AI Jury</h3>
+      <p class="sub">Validators review the web evidence links, distinguish normal wear from damage, and vote on the final split. This may take 1-2 minutes while the network reaches consensus.</p>
+      <div class="row">
+        <div><label>Lease ID</label><input id="a_id" type="number" min="0" placeholder="0" /></div>
+      </div>
+      <button class="act" id="a_btn">Request Adjudication</button>
+      <div class="status" id="a_status"></div>
+    </div>
+  </div>
+
+  <!-- TAB lookup -->
+  <div class="panel" id="tab-lookup">
+    <div class="card">
+      <h3>Look up Lease & Verdict</h3>
+      <p class="sub">Retrieve real-time lease state directly from the smart contract.</p>
+      <div class="row">
+        <div><label>Lease ID</label><input id="l_id" type="number" min="0" placeholder="0" /></div>
+      </div>
+      <button class="act ghost" id="l_btn">Search</button>
+      <div class="status" id="l_status"></div>
+    </div>
+    <div id="l_result"></div>
+  </div>
+
+  <footer>
+    <span>RentArbiter · Intelligent Contract on GenLayer (Studio network)</span>
+    <span class="mono" id="contractLabel">contract: not configured</span>
+  </footer>
+</div>
+
+<script type="module">
+import { createClient, createAccount } from "genlayer-js";
+import { localnet, studionet } from "genlayer-js/chains";
+
+// ── CONFIG ─────────────────────────────────────────────────────────────────
+import { CONTRACT_ADDRESS, CHAIN } from "./src/config.js";
+
+const chain = CHAIN === "studio" ? studionet : localnet;
+let account = null;
+let client = null;
+
+const $ = (id) => document.getElementById(id);
+document.getElementById("contractLabel").textContent =
+  "contract: " + (CONTRACT_ADDRESS || "not configured");
+
+function setStatus(el, kind, msg, spinning=false){
+  el.className = "status show " + kind;
+  el.innerHTML = (spinning ? '<span class="spin"></span>' : '') + '<span>'+msg+'</span>';
+}
+function clearStatus(el){ el.className = "status"; }
+
+// ── Wallet ─────────────────────────────────────────────────────────────────
+$("connectBtn").addEventListener("click", async () => {
+  try {
+    if (window.ethereum) {
+      const [addr] = await window.ethereum.request({ method: "eth_requestAccounts" });
+      account = createAccount(addr);
+    } else {
+      // Fallback: temporary wallet for demo (Studio).
+      account = createAccount();
+    }
+    client = createClient({ chain, account });
+    const a = account.address;
+    $("addrLabel").textContent = a.slice(0,6) + "…" + a.slice(-4);
+    $("connectBtn").textContent = "Connected";
+  } catch (e) {
+    $("addrLabel").textContent = "Wallet Connection Error";
+    console.error(e);
+  }
+});
+
+function ensureReady(statusEl){
+  if (!client || !account){ setStatus(statusEl,"err","Please connect your wallet first."); return false; }
+  if (!CONTRACT_ADDRESS){ setStatus(statusEl,"err","Contract address is not configured in src/config.js."); return false; }
+  return true;
+}
+
+async function writeTx(method, args, value, statusEl){
+  setStatus(statusEl,"work","Sending transaction & waiting for network consensus...",true);
+  const txHash = await client.writeContract({
+    address: CONTRACT_ADDRESS, functionName: method, args,
+    value: value ? BigInt(value) : 0n,
+  });
+  await client.waitForTransactionReceipt({ hash: txHash, status: "FINALIZED" });
+  return txHash;
+}
+
+async function readContract(method, args){
+  return client.readContract({ address: CONTRACT_ADDRESS, functionName: method, args });
+}
+
+// ── Tabs ───────────────────────────────────────────────────────────────────
+document.querySelectorAll("nav.tabs button").forEach(b=>{
+  b.addEventListener("click",()=>{
+    document.querySelectorAll("nav.tabs button").forEach(x=>x.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(x=>x.classList.remove("active"));
+    b.classList.add("active");
+    $("tab-"+b.dataset.tab).classList.add("active");
+  });
+});
+
+// ── 1. Open lease ──────────────────────────────────────────────────────────
+$("o_btn").addEventListener("click", async ()=>{
+  const el=$("o_status"); if(!ensureReady(el))return;
+  try{
+    const tenant=$("o_tenant").value.trim();
+    const deposit=$("o_deposit").value.trim();
+    const url=$("o_url").value.trim();
+    const note=$("o_note").value.trim();
+    if(!tenant||!deposit||!url){ setStatus(el,"err","Please provide tenant address, deposit, and move-in evidence link.");return;}
+    await writeTx("open_lease",[tenant,url,note],deposit,el);
+    const total=await readContract("get_total_leases",[]);
+    setStatus(el,"ok","Escrow established & Lease #"+(Number(total)-1)+" opened successfully.");
+  }catch(e){ setStatus(el,"err","Error: "+(e.message||e)); console.error(e);}
+});
+
+// ── 2. Move-out evidence ───────────────────────────────────────────────────
+$("e_btn").addEventListener("click", async ()=>{
+  const el=$("e_status"); if(!ensureReady(el))return;
+  try{
+    const id=$("e_id").value.trim(), url=$("e_url").value.trim(), note=$("e_note").value.trim();
+    if(id===""||!url){ setStatus(el,"err","Please provide lease ID and move-out evidence link.");return;}
+    await writeTx("submit_moveout_evidence",[Number(id),url,note],0,el);
+    setStatus(el,"ok","Move-out evidence recorded for Lease #"+id+".");
+  }catch(e){ setStatus(el,"err","Error: "+(e.message||e)); console.error(e);}
+});
+
+// ── 3. Dispute ─────────────────────────────────────────────────────────────
+$("d_btn").addEventListener("click", async ()=>{
+  const el=$("d_status"); if(!ensureReady(el))return;
+  try{
+    const id=$("d_id").value.trim(), ded=$("d_ded").value.trim();
+    if(id===""||ded===""){ setStatus(el,"err","Please provide lease ID and claimed deduction amount.");return;}
+    await writeTx("open_dispute",[Number(id),Number(ded)],0,el);
+    setStatus(el,"ok","Dispute filed for Lease #"+id+". You can now proceed to convene the AI Jury.");
+  }catch(e){ setStatus(el,"err","Error: "+(e.message||e)); console.error(e);}
+});
+
+// ── 3b. Adjudicate ─────────────────────────────────────────────────────────
+$("a_btn").addEventListener("click", async ()=>{
+  const el=$("a_status"); if(!ensureReady(el))return;
+  try{
+    const id=$("a_id").value.trim();
+    if(id===""){ setStatus(el,"err","Please provide lease ID.");return;}
+    setStatus(el,"work","AI Jury is reviewing evidence and reaching consensus... (may take 1-2 minutes)",true);
+    const txHash=await client.writeContract({address:CONTRACT_ADDRESS,functionName:"adjudicate",args:[Number(id)],value:0n});
+    await client.waitForTransactionReceipt({hash:txHash,status:"FINALIZED"});
+    setStatus(el,"ok","Adjudication complete for Lease #"+id+". Open the Look up Verdict tab to see details.");
+    $("l_id").value=id;
+  }catch(e){ setStatus(el,"err","Error: "+(e.message||e)); console.error(e);}
+});
+
+// ── Lookup + render verdict ────────────────────────────────────────────────
+const STATUS_EN={OPEN:"Active Lease",MOVEOUT:"Submitted Move-out",DISPUTED:"Disputed",RESOLVED:"Resolved by AI",CLOSED:"Settled & Closed"};
+const VERDICT_COLOR={FULL_REFUND:"var(--refund)",PARTIAL:"var(--brass)",LANDLORD_FAVORED:"var(--award)"};
+
+$("l_btn").addEventListener("click", async ()=>{
+  const el=$("l_status"), out=$("l_result");
+  if(!client||!CONTRACT_ADDRESS){ setStatus(el,"err","Please connect your wallet and configure the contract first."); return;}
+  try{
+    const id=$("l_id").value.trim(); if(id===""){setStatus(el,"err","Please provide lease ID.");return;}
+    setStatus(el,"work","Reading lease state from contract...",true);
+    const raw=await readContract("get_lease",[Number(id)]);
+    const d=typeof raw==="string"?JSON.parse(raw):raw;
+    clearStatus(el);
+    out.innerHTML=renderLease(id,d);
+  }catch(e){ setStatus(el,"err","Lease not found or error: "+(e.message||e)); out.innerHTML=""; console.error(e);}
+});
+
+function renderLease(id,d){
+  const total=d.deposit||1;
+  const tPct=Math.round((d.verdict_tenant_refund/total)*100);
+  const lPct=100-tPct;
+  const resolved=d.status==="RESOLVED"||d.status==="CLOSED";
+  let verdictTag=resolved?(d.verdict_landlord_award===0?"FULL_REFUND":(d.verdict_landlord_award>=d.deposit?"LANDLORD_FAVORED":"PARTIAL")):null;
+
+  let splitHtml = resolved ? `
+    <label>Arbitration Distribution Split</label>
+    <div class="split">
+      <div class="t" style="width:${Math.max(tPct,8)}%">Tenant · ${d.verdict_tenant_refund}</div>
+      <div class="l" style="width:${Math.max(lPct,8)}%">Landlord · ${d.verdict_landlord_award}</div>
+    </div>` : `<p class="ev">No verdict yet. Current state: <strong>${STATUS_EN[d.status]||d.status}</strong>.</p>`;
+
+  let reasonHtml = resolved && d.verdict_reason ? `
+    <div class="reason"><div class="rl">AI Jury Reason & Verdict</div>${escapeHtml(d.verdict_reason)}</div>` : "";
+
+  let evHtml = `
+    <p class="ev" style="margin-top:14px"><strong>Move-in Evidence:</strong> ${
+      (d.movein_evidence||[]).map(e=>`<a href="${e.url}" target="_blank" rel="noopener">${shortUrl(e.url)}</a>`).join(", ")||"—"}</p>
+    <p class="ev"><strong>Move-out Evidence:</strong> ${
+      (d.moveout_evidence||[]).map(e=>`<a href="${e.url}" target="_blank" rel="noopener">${shortUrl(e.url)}</a>`).join(", ")||"—"}</p>`;
+
+  let withdrawHtml = resolved ? `
+    <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
+      <button class="act" data-wd="${id}">Withdraw My Share</button>
+    </div><div class="status" id="wd_status_${id}"></div>`:"";
+
+  return `<div class="verdict">
+    <div class="vhead">
+      <span class="id">LEASE #${id}</span>
+      ${verdictTag?`<span class="badge" style="color:${VERDICT_COLOR[verdictTag]}">${verdictTag}</span>`:`<span class="badge" style="color:var(--muted)">${STATUS_EN[d.status]||d.status}</span>`}
+    </div>
+    <div class="vbody">
+      <p class="ev">Escrow Deposit: <strong class="mono">${d.deposit}</strong> · Landlord Claim: <strong class="mono">${d.deduction_claimed}</strong></p>
+      ${splitHtml}${reasonHtml}${evHtml}${withdrawHtml}
+    </div>
+  </div>`;
+}
+
+document.addEventListener("click", async (ev)=>{
+  const btn=ev.target.closest("[data-wd]"); if(!btn)return;
+  const id=btn.dataset.wd; const st=$("wd_status_"+id);
+  if(!ensureReady(st))return;
+  try{
+    setStatus(st,"work","Withdrawing funds...",true);
+    const txHash=await client.writeContract({address:CONTRACT_ADDRESS,functionName:"withdraw",args:[Number(id)],value:0n});
+    await client.waitForTransactionReceipt({hash:txHash,status:"FINALIZED"});
+    setStatus(st,"ok","Withdrawal successful.");
+  }catch(e){ setStatus(st,"err","Error: "+(e.message||e)); console.error(e);}
+});
+
+function shortUrl(u){ try{const x=new URL(u);return x.hostname+(x.pathname.length>14?x.pathname.slice(0,14)+"…":x.pathname);}catch{return u.slice(0,28);} }
+function escapeHtml(s){ return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+</script>
+</body>
+</html>
