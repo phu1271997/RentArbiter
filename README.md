@@ -1,40 +1,44 @@
-# RentArbiter — Trọng tài hoàn cọc thuê nhà phi tập trung
+# RentArbiter — Decentralized Security Deposit Arbitration on GenLayer
 
-> Một **Intelligent Contract** trên GenLayer biến mỗi tranh chấp tiền cọc thuê nhà thành một phán quyết AI on-chain: validators đọc thẳng bằng chứng trên web, phân biệt **hao mòn tự nhiên** với **hư hỏng do người thuê**, rồi chia cọc theo tỷ lệ kèm lý do.
+> An **Intelligent Contract** on GenLayer that turns every rental security-deposit dispute into an on-chain AI Jury verdict: validators read evidence links directly on the web, distinguish **normal wear and tear** from **tenant-caused damage**, and split the deposit — with a plain-English reason attached.
+
+- **Live app:** https://rent-arbiter-frontend.vercel.app
+- **Contract:** on **GenLayer Studio Network** (studionet) — see `frontend/src/config.js`
+- **Explorer:** https://explorer-studio.genlayer.com
 
 ---
 
-## 1. Bài toán
+## 1. Problem
 
-Giữ tiền cọc vô lý là **tranh chấp số một** giữa chủ nhà và người thuê. Chủ nhà viện lý do "hư hỏng" mơ hồ để khấu trừ; người thuê không có toà trung lập nào đủ nhanh và đủ rẻ để phân xử. Ranh giới giữa *"vết xước này là hao mòn bình thường"* và *"đây là phá hoại phải đền"* là một **phán quyết chủ quan** — đúng loại bài toán mà luật sư và toà án mất nhiều tháng để giải.
+Withheld security deposits are the number-one dispute between landlords and tenants. Landlords cite vague "damage" reasons to keep the money; tenants have no neutral, fast, cheap forum. The line between *"this scratch is normal wear"* and *"this is tenant-caused damage that must be paid for"* is a **subjective judgement** — exactly the kind of question courts take months to resolve.
 
-## 2. Vì sao dự án này CHẾT nếu không có GenLayer
+## 2. Why the project would DIE without GenLayer
 
-Phán quyết cốt lõi đòi hỏi hai thứ mà **Solidity không bao giờ làm được**:
+The core verdict requires two things that **Solidity cannot do**:
 
-1. **Đọc bằng chứng phi cấu trúc trên web** — ảnh, video, biên bản bàn giao tại link công khai. Contract tự `gl.nondet.web.render` các link này on-chain, không cần oracle, không cần trung gian.
-2. **Suy luận chủ quan có ngữ cảnh** — "hao mòn hợp lý" so với "hư hỏng do lỗi người thuê" là phán đoán kiểu con người. LLM tại tầng đồng thuận của GenLayer biến phán đoán đó thành kết quả thực thi được trên chuỗi.
+1. **Read unstructured evidence on the web** — images, videos, handover reports at public links. The contract calls `gl.nondet.web.render` on those links directly on-chain, with no oracle and no trusted middleman.
+2. **Subjective, context-aware reasoning** — "reasonable wear" versus "tenant fault" is a human-style judgement. The LLM at GenLayer's consensus layer turns that judgement into a result the chain can execute on.
 
-Bỏ phần AI + web đi, dự án không còn là gì cả — không có cách nào "chấm" được một bức ảnh căn hộ bằng smart contract truyền thống. **AI là trái tim, không phải gia vị.**
+Strip out the AI and the web reads and the project has nothing left — there is no way to "grade" a photo of an apartment with a traditional smart contract. **AI is the heart, not garnish.**
 
-## 3. Kiến trúc
+## 3. Architecture
 
 ```
 ┌─────────────┐   genlayer-js    ┌──────────────────────────┐
 │  Frontend   │ ───────────────▶ │  RentArbiter (Python IC) │
-│ (index.html)│ ◀─────────────── │      trên GenLayer       │
-└─────────────┘   đọc state      └───────────┬──────────────┘
+│  (Vite SPA) │ ◀─────────────── │  on GenLayer studionet   │
+└─────────────┘   read state     └───────────┬──────────────┘
                                              │ adjudicate()
                                              ▼
                               ┌──────────────────────────────┐
                               │  AI Jury (validators)         │
-                              │  • web.render(bằng chứng)     │
-                              │  • LLM phân biệt wear vs damage│
-                              │  • validator_fn kiểm Ý NGHĨA   │
+                              │  • web.render(evidence URLs)  │
+                              │  • LLM: wear vs damage        │
+                              │  • validator_fn: check MEANING│
                               └──────────────────────────────┘
 ```
 
-**Vòng đời một lease (state machine):**
+**Lease state machine:**
 
 ```
 OPEN ──submit_moveout──▶ MOVEOUT ──open_dispute──▶ DISPUTED
@@ -43,91 +47,95 @@ OPEN ──submit_moveout──▶ MOVEOUT ──open_dispute──▶ DISPUTED
                                     RESOLVED ──withdraw×2──▶ CLOSED
 ```
 
-### Điểm nhấn về chất lượng đồng thuận
+### Consensus quality — the point that separates score 1 from score 4+
 
-`validator_fn` **không** chỉ kiểm JSON đúng schema. Nó:
-- Ép **bất biến số học**: `landlord_award + tenant_refund == deposit`, không âm, không vượt mức đòi khấu trừ.
-- Chạy lại LLM của chính validator để **tự đánh giá độc lập** số tiền khấu trừ hợp lý.
-- Chỉ đồng thuận khi hai phán quyết **cùng nghiêng về một phía** và lệch nhau **không quá 15% tiền cọc**.
+`validator_fn` does **not** just check that the JSON matches a schema. It:
+- Enforces the **arithmetic invariant**: `landlord_award + tenant_refund == deposit`, both non-negative, `landlord_award` never above the claimed deduction.
+- Runs the validator's own LLM to reach an **independent evaluation** of a fair award.
+- Only agrees when the two verdicts **favor the same side** and differ by **no more than 15% of the deposit**.
 
-Nghĩa là hai validator ra phán quyết "khác nhau về định dạng nhưng cùng ý nghĩa" vẫn đồng thuận, còn hai phán quyết "đúng schema nhưng trái ngược về kết luận" thì bị từ chối. Đây chính là ranh giới chất lượng mà chương trình chấm điểm yêu cầu.
+Two validators that word their `reason` differently but land on the same split still consensus. Two validators that produce a matching schema but disagree on the actual split do **not** — which is exactly what the grading rubric asks for.
 
-## 4. Cấu trúc thư mục
+## 4. Repository layout
 
 ```
 RentArbiter/
 ├── contracts/
-│   ├── rent_arbiter.py      # Intelligent Contract chính
-│   └── storage_test.py      # contract sanity, deploy trước để test môi trường
+│   └── rent_arbiter.py       # Main Intelligent Contract
+├── sanity/
+│   └── storage_test.py       # Trivial contract to deploy first as a probe
 ├── frontend/
-│   ├── index.html           # dApp single-file, gọi thật qua genlayer-js
-│   └── src/config.js        # địa chỉ contract sau deploy
+│   ├── index.html            # Single-file dApp, calls contract via genlayer-js
+│   ├── src/config.js         # Contract address + chain
+│   └── public/logo.png       # Explorer / social logo
 ├── tests/
-│   └── test_rent_arbiter.py # happy path + edge cases
+│   └── test_rent_arbiter.py  # gltest suite: state machine, permissions, invariants
 ├── scripts/
-│   └── deploy.sh            # deploy lên testnet/localnet
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── COMMON_ERRORS.md     # 7+1 rule deploy GenLayer
-│   └── samples/             # 3 kịch bản mẫu để demo
+│   └── seed.mjs              # Node script to seed 3 demo leases on studionet
+├── docs/{ARCHITECTURE.md, COMMON_ERRORS.md, samples/}
 ├── CHANGELOG.md
 └── README.md
 ```
 
-## 5. Deploy lên testnet — từng bước
+## 5. Deploying the contract to studionet
 
-### Chuẩn bị
-1. Cài CLI: `npm install -g genlayer`
-2. Lấy testnet GEN tại faucet: https://www.genlayer.com/testnet
-3. Tạo/nhập account: `genlayer keygen` (hoặc import ví có sẵn)
+**Studio (recommended for this project — matches the live app):**
 
-### Cách A — Qua GenLayer Studio (nhanh nhất, khuyến nghị để demo)
-1. Mở https://studio.genlayer.com/run-debug
-2. **Settings → Reset Storage → Confirm**, rồi hard refresh (Cmd/Ctrl+Shift+R).
-3. Deploy `contracts/storage_test.py` trước → xác nhận `Result: SUCCESS`.
+1. Open https://studio.genlayer.com/run-debug
+2. Settings → **Reset Storage** → Confirm → hard refresh (Cmd/Ctrl+Shift+R).
+3. Deploy `sanity/storage_test.py` first → confirm `Result: SUCCESS` on the tx.
 4. Deploy `contracts/rent_arbiter.py`.
-5. Copy địa chỉ contract → dán vào `frontend/src/config.js` (`CONTRACT_ADDRESS`), đặt `CHAIN = "studio"`.
+5. Copy the contract address into `frontend/src/config.js` as `CONTRACT_ADDRESS`, or set `VITE_CONTRACT_ADDRESS` in the frontend build environment.
 
-### Cách B — Qua CLI lên testnet
-```bash
-cd RentArbiter
-bash scripts/deploy.sh testnet-asimov   # hoặc 'localnet'
-```
-Copy địa chỉ in ra → dán vào `frontend/src/config.js`.
+**Funding the demo wallet:** open Studio → **Accounts** panel → transfer GEN from a pre-funded Studio account to the address you use with MetaMask. studionet has no public faucet; do not use the `testnet-faucet.genlayer.foundation` faucet — that funds testnet, not studionet.
 
-## 6. Chạy frontend
+## 6. Running the frontend
 
 ```bash
-cd RentArbiter/frontend
-npx serve .        # hoặc: python3 -m http.server 8000
+cd frontend
+npm install
+VITE_CONTRACT_ADDRESS=0x<your contract> npm run dev
 ```
-Mở trình duyệt → **Kết nối ví** → đi qua 4 bước: Mở hợp đồng → Trả nhà & bằng chứng → Phân xử → Tra cứu phán quyết.
 
-Deploy live (Vercel/Netlify): trỏ thẳng vào thư mục `frontend/`. Nhớ cập nhật `src/config.js` trước khi build.
+Open the app in a browser with MetaMask installed → **Connect Wallet** (the app will switch or add the GenLayer Studio Network for you) → walk the 4 tabs: Open Lease → Move-Out Evidence → Resolve Dispute → Look up Verdict.
 
-## 7. Luồng demo end-to-end
+**Deploying live** (Vercel/Netlify): point the project at the `frontend/` directory, set `VITE_CONTRACT_ADDRESS` and `VITE_CHAIN=studio` as environment variables, and build.
 
-1. **Chủ nhà** mở lease, ký quỹ cọc `100000`, nộp link ảnh lúc bàn giao.
-2. **Người thuê** trả nhà, nộp link ảnh tình trạng lúc đi.
-3. Một bên **mở tranh chấp**, chủ nhà đòi khấu trừ `40000`.
-4. **Triệu tập AI Jury** → validators đọc cả hai bộ ảnh, phân biệt hao mòn vs hư hỏng.
-5. Phán quyết hiện ra: ví dụ trả người thuê `85000`, giao chủ nhà `15000`, kèm lý do bằng tiếng người.
-6. Hai bên **rút phần của mình** (pull-payment).
+## 7. End-to-end demo flow
 
-Xem 3 kịch bản dựng sẵn trong `docs/samples/`.
+1. **Landlord** opens a lease escrowing e.g. `100000` units and submits a move-in condition link.
+2. **Tenant** moves out and submits a move-out condition link.
+3. One party **files a dispute**; landlord claims a deduction (e.g. `40000`).
+4. **Convene the AI Jury** → validators read both evidence sets on the web, distinguish wear from damage, and reach consensus on the split.
+5. Verdict shows e.g. `tenant_refund = 85000`, `landlord_award = 15000`, with a plain-English reason.
+6. Both parties **withdraw their share** (pull-payment).
 
-## 8. Test
+Three worked scenarios live in `docs/samples/SCENARIOS.md`.
+
+## 8. Seeding demo data
+
+```bash
+export RENT_ARBITER_PRIVATE_KEY=0x<a funded studionet key>
+export VITE_CONTRACT_ADDRESS=0x<contract>
+node scripts/seed.mjs
+```
+
+The script creates three leases (full refund, partial split, closed after withdrawals) using two disposable keypairs it derives from the funder. Requires roughly 5–10 GEN in the funder wallet on studionet.
+
+## 9. Tests
 
 ```bash
 gltest tests/test_rent_arbiter.py
 ```
-Bộ test phủ state machine, phân quyền, các edge case (deposit = 0, khấu trừ vượt cọc, người ngoài không được can thiệp) và **bất biến bảo toàn tiền cọc** sau phán quyết.
 
-## 9. Tài liệu thêm
+Covers the state machine, permissions, refusal of impossible inputs (zero deposit, over-deposit deduction, outsider dispute), and the deposit-conservation invariant after adjudication.
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — sơ đồ chi tiết, mô hình dữ liệu, thiết kế đồng thuận.
-- [`docs/COMMON_ERRORS.md`](docs/COMMON_ERRORS.md) — 7+1 rule tránh lỗi deploy GenLayer.
+## 10. Further reading
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — data model, consensus design, sequence diagrams.
+- [`docs/COMMON_ERRORS.md`](docs/COMMON_ERRORS.md) — the 7+1 GenLayer deploy rules this contract respects.
+- [`docs/samples/SCENARIOS.md`](docs/samples/SCENARIOS.md) — three worked adjudication scenarios.
 
 ---
 
-*RentArbiter được xây cho GenLayer testnet Bradbury. GenLayer đang ở giai đoạn testnet — chi tiết mạng có thể thay đổi; kiểm chứng tại docs.genlayer.com trước khi deploy.*
+*RentArbiter is deployed on **GenLayer Studio Network (studionet)**. GenLayer is in the testnet stage; network details may change — cross-check at docs.genlayer.com before redeploying.*

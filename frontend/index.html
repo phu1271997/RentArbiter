@@ -4,6 +4,12 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>RentArbiter — Decentralized Rental Deposit Arbitration</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg" />
+<link rel="apple-touch-icon" href="/logo-512.png" />
+<meta name="description" content="On-chain AI Jury arbitrates rental security-deposit disputes on GenLayer — validators read evidence links, distinguish wear from damage, split the deposit with a reason." />
+<meta property="og:title" content="RentArbiter — Rental Deposit Arbitration on GenLayer" />
+<meta property="og:description" content="On-chain AI Jury settles rental deposit disputes on GenLayer studionet." />
+<meta property="og:image" content="/logo-1024.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -168,14 +174,18 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="brand">
-      <span class="seal">Synthetic Jurisdiction · Security Deposits</span>
-      <h1>RentArbiter</h1>
-      <p class="tag">Decentralized rental deposit arbitration on-chain — AI jury reviews evidence, distinguishes normal wear & tear from damage, and splits the deposit.</p>
+    <div class="brand" style="display:flex;flex-direction:row;align-items:center;gap:18px">
+      <img src="/logo.svg" alt="RentArbiter logo" width="64" height="64" style="border-radius:14px;flex-shrink:0" />
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <span class="seal">Synthetic Jurisdiction · Security Deposits</span>
+        <h1>RentArbiter</h1>
+        <p class="tag">Decentralized rental deposit arbitration on-chain — AI jury reviews evidence, distinguishes normal wear & tear from damage, and splits the deposit.</p>
+      </div>
     </div>
     <div class="wallet">
       <button class="connect" id="connectBtn">Connect Wallet</button>
       <span class="addr" id="addrLabel"></span>
+      <a class="addr" href="https://studio.genlayer.com" target="_blank" rel="noopener" style="text-decoration:underline">Need GEN? Fund your address from Studio Accounts →</a>
     </div>
   </header>
 
@@ -271,6 +281,13 @@
       <button class="act ghost" id="l_btn">Search</button>
       <div class="status" id="l_status"></div>
     </div>
+    <div class="card">
+      <h3>Recent Leases</h3>
+      <p class="sub">Every lease ever created on this contract, newest first. Click any row to load its verdict.</p>
+      <button class="act ghost" id="r_btn">Refresh List</button>
+      <div class="status" id="r_status"></div>
+      <div id="r_list" style="margin-top:14px"></div>
+    </div>
     <div id="l_result"></div>
   </div>
 
@@ -288,6 +305,8 @@ import { localnet, studionet } from "genlayer-js/chains";
 import { CONTRACT_ADDRESS, CHAIN } from "./src/config.js";
 
 const chain = CHAIN === "studio" ? studionet : localnet;
+const CHAIN_ID_HEX = "0x" + chain.id.toString(16);
+const RPC_URL = chain.rpcUrls?.default?.http?.[0] || "https://studio.genlayer.com/api";
 let account = null;
 let client = null;
 
@@ -301,22 +320,47 @@ function setStatus(el, kind, msg, spinning=false){
 }
 function clearStatus(el){ el.className = "status"; }
 
+async function ensureNetwork(){
+  if (!window.ethereum) return;
+  try {
+    await window.ethereum.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: CHAIN_ID_HEX }],
+    });
+  } catch (err) {
+    if (err.code === 4902 || err.code === -32603) {
+      await window.ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [{
+          chainId: CHAIN_ID_HEX,
+          chainName: "GenLayer Studio Network",
+          nativeCurrency: { name: "GEN Token", symbol: "GEN", decimals: 18 },
+          rpcUrls: [RPC_URL],
+          blockExplorerUrls: ["https://explorer-studio.genlayer.com"],
+        }],
+      });
+    } else {
+      throw err;
+    }
+  }
+}
+
 // ── Wallet ─────────────────────────────────────────────────────────────────
 $("connectBtn").addEventListener("click", async () => {
   try {
-    if (window.ethereum) {
-      const [addr] = await window.ethereum.request({ method: "eth_requestAccounts" });
-      account = createAccount(addr);
-    } else {
-      // Fallback: temporary wallet for demo (Studio).
-      account = createAccount();
+    if (!window.ethereum) {
+      $("addrLabel").textContent = "MetaMask required — install and reload";
+      return;
     }
+    await ensureNetwork();
+    const [addr] = await window.ethereum.request({ method: "eth_requestAccounts" });
+    account = createAccount(addr);
     client = createClient({ chain, account });
     const a = account.address;
     $("addrLabel").textContent = a.slice(0,6) + "…" + a.slice(-4);
     $("connectBtn").textContent = "Connected";
   } catch (e) {
-    $("addrLabel").textContent = "Wallet Connection Error";
+    $("addrLabel").textContent = "Wallet connection error";
     console.error(e);
   }
 });
@@ -339,6 +383,12 @@ async function writeTx(method, args, value, statusEl){
 
 async function readContract(method, args){
   return client.readContract({ address: CONTRACT_ADDRESS, functionName: method, args });
+}
+
+// Read-only client (no wallet), so visitors can browse leases before connecting.
+const readOnlyClient = createClient({ chain });
+async function readContractPublic(method, args){
+  return readOnlyClient.readContract({ address: CONTRACT_ADDRESS, functionName: method, args });
 }
 
 // ── Tabs ───────────────────────────────────────────────────────────────────
@@ -384,7 +434,8 @@ $("d_btn").addEventListener("click", async ()=>{
     const id=$("d_id").value.trim(), ded=$("d_ded").value.trim();
     if(id===""||ded===""){ setStatus(el,"err","Please provide lease ID and claimed deduction amount.");return;}
     await writeTx("open_dispute",[Number(id),Number(ded)],0,el);
-    setStatus(el,"ok","Dispute filed for Lease #"+id+". You can now proceed to convene the AI Jury.");
+    $("a_id").value=id;
+    setStatus(el,"ok","Dispute filed for Lease #"+id+". Scroll down to Convene AI Jury — the Lease ID is already filled in.");
   }catch(e){ setStatus(el,"err","Error: "+(e.message||e)); console.error(e);}
 });
 
@@ -408,15 +459,59 @@ const VERDICT_COLOR={FULL_REFUND:"var(--refund)",PARTIAL:"var(--brass)",LANDLORD
 
 $("l_btn").addEventListener("click", async ()=>{
   const el=$("l_status"), out=$("l_result");
-  if(!client||!CONTRACT_ADDRESS){ setStatus(el,"err","Please connect your wallet and configure the contract first."); return;}
+  if(!CONTRACT_ADDRESS){ setStatus(el,"err","Contract address is not configured."); return;}
   try{
     const id=$("l_id").value.trim(); if(id===""){setStatus(el,"err","Please provide lease ID.");return;}
     setStatus(el,"work","Reading lease state from contract...",true);
-    const raw=await readContract("get_lease",[Number(id)]);
+    const raw=await readContractPublic("get_lease",[Number(id)]);
     const d=typeof raw==="string"?JSON.parse(raw):raw;
     clearStatus(el);
     out.innerHTML=renderLease(id,d);
+    out.scrollIntoView({behavior:"smooth",block:"start"});
   }catch(e){ setStatus(el,"err","Lease not found or error: "+(e.message||e)); out.innerHTML=""; console.error(e);}
+});
+
+// Recent leases list — read-only, no wallet needed.
+async function loadRecentLeases(){
+  const el=$("r_status"), list=$("r_list");
+  if(!CONTRACT_ADDRESS){ setStatus(el,"err","Contract address is not configured."); return;}
+  try{
+    setStatus(el,"work","Loading lease list from contract...",true);
+    const total=Number(await readContractPublic("get_total_leases",[]));
+    if(total===0){ clearStatus(el); list.innerHTML='<p class="empty">No leases have been created on this contract yet.</p>'; return; }
+    const ids=[]; for(let i=total-1;i>=Math.max(0,total-10);i--) ids.push(i);
+    const rows=await Promise.all(ids.map(async i=>{
+      try{
+        const raw=await readContractPublic("get_lease",[i]);
+        const d=typeof raw==="string"?JSON.parse(raw):raw;
+        return {id:i,d};
+      }catch(e){return {id:i,err:e.message||String(e)};}
+    }));
+    clearStatus(el);
+    list.innerHTML=rows.map(r=>{
+      if(r.err) return `<div class="card" style="padding:12px 14px;margin-bottom:8px"><span class="mono">#${r.id}</span> — error: ${escapeHtml(r.err).slice(0,80)}</div>`;
+      const d=r.d;
+      const label=STATUS_EN[d.status]||d.status;
+      const short=(s)=>s?s.slice(0,80):"";
+      return `<div class="card" style="padding:12px 14px;margin-bottom:8px;cursor:pointer" data-open="${r.id}">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <span class="mono">Lease #${r.id}</span>
+          <span class="badge" style="color:var(--blueprint)">${label}</span>
+          <span class="ev">deposit ${d.deposit} · claim ${d.deduction_claimed}</span>
+        </div>
+        ${d.verdict_reason?`<p class="ev" style="margin-top:6px">${escapeHtml(short(d.verdict_reason))}${d.verdict_reason.length>80?"…":""}</p>`:""}
+      </div>`;
+    }).join("");
+  }catch(e){ setStatus(el,"err","Error loading list: "+(e.message||e)); console.error(e);}
+}
+$("r_btn").addEventListener("click", loadRecentLeases);
+document.addEventListener("click",(ev)=>{
+  const card=ev.target.closest("[data-open]"); if(!card) return;
+  const id=card.dataset.open; $("l_id").value=id; $("l_btn").click();
+});
+// Auto-load list when opening the lookup tab for the first time.
+document.querySelector('nav.tabs button[data-tab="lookup"]').addEventListener("click",()=>{
+  if(!$("r_list").hasChildNodes()) loadRecentLeases();
 });
 
 function renderLease(id,d){

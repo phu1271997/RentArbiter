@@ -1,9 +1,10 @@
-// Cấu hình frontend RentArbiter.
+// RentArbiter frontend config.
 //
-// Sau khi deploy contract (scripts/deploy.sh), dán địa chỉ contract vào đây.
+// After deploying the contract, paste its address here or set
+// VITE_CONTRACT_ADDRESS in the Vercel/Netlify build environment.
 //
-//   CHAIN = "studio"  → dùng GenLayer Studio (studionet)
-//   CHAIN = "simulator" → localnet/simulator
+//   CHAIN = "studio"    -> GenLayer Studio Network (studionet)
+//   CHAIN = "simulator" -> localnet / simulator
 
-export const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "0xc11858f797E1D8FcA9B7FFA1B4E717f2209D550e";
+export const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "0x4600561eBA968441BD10c9433eDa97cdBc6Ede25";
 export const CHAIN = import.meta.env.VITE_CHAIN || "studio";

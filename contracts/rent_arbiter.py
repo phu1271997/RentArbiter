@@ -6,14 +6,6 @@ import json
 import typing
 from dataclasses import dataclass
 
-from genlayer import u256
-from genlayer.py.storage._internal.generate import _known_descs
-print("DIAGNOSTIC: Is u256 in _known_descs?", u256 in _known_descs)
-print("DIAGNOSTIC: u256 id:", id(u256))
-for k in _known_descs:
-    if getattr(k, "__name__", None) == "u256":
-        print("DIAGNOSTIC: _known_descs u256 key id:", id(k))
-
 
 # =============================================================================
 # RentArbiter - Decentralized security deposit dispute resolution
@@ -36,18 +28,16 @@ for k in _known_descs:
 # =============================================================================
 
 
-# Lease states
-LEASE_OPEN = "OPEN"                  # Escrow locked, active lease
-LEASE_MOVEOUT = "MOVEOUT"            # Move-out evidence submitted, awaiting dispute or closure
-LEASE_DISPUTED = "DISPUTED"          # Awaiting AI Jury adjudication
-LEASE_RESOLVED = "RESOLVED"          # Adjudicated, funds ready to withdraw
-LEASE_CLOSED = "CLOSED"              # Funds fully withdrawn
+LEASE_OPEN = "OPEN"
+LEASE_MOVEOUT = "MOVEOUT"
+LEASE_DISPUTED = "DISPUTED"
+LEASE_RESOLVED = "RESOLVED"
+LEASE_CLOSED = "CLOSED"
 
 
 @allow_storage
 @dataclass
 class Evidence:
-    # A piece of evidence: public web URL + short note
     url: str
     note: str
     submitted_by: Address
@@ -56,33 +46,21 @@ class Evidence:
 @allow_storage
 @dataclass
 class Lease:
-    # A rental lease and its security deposit dispute.
     landlord: Address
     tenant: Address
-    deposit: u256                       # Total deposit amount (smallest units)
+    deposit: u256
     status: str
-    deduction_claimed: u256             # Amount landlord wants to deduct
+    deduction_claimed: u256
 
-    # Evidence
     movein_evidence: DynArray[Evidence]
     moveout_evidence: DynArray[Evidence]
 
-    # Verdict results
-    verdict_tenant_refund: u256         # Amount returned to tenant
-    verdict_landlord_award: u256        # Amount awarded to landlord
-    verdict_reason: str                 # AI Jury reasoning
+    verdict_tenant_refund: u256
+    verdict_landlord_award: u256
+    verdict_reason: str
 
-    # Pull-payment balances to prevent re-entrancy / send failures
     withdrawable_tenant: u256
     withdrawable_landlord: u256
-
-
-@gl.evm.contract_interface
-class DummyContract:
-    class View:
-        pass
-    class Write:
-        pass
 
 
 class Contract(gl.Contract):
@@ -101,16 +79,18 @@ class Contract(gl.Contract):
             raise Exception(msg)
 
     def _get_lease(self, lease_id: u256) -> Lease:
-        # TreeMap safe read: check existence before access
         if lease_id not in self.leases:
             raise Exception("Lease not found")
         return self.leases[lease_id]
+
+    def _pay(self, recipient: Address, amount: u256) -> None:
+        # Native GEN transfer via the standard emit_transfer pattern.
+        gl.get_contract_at(recipient).emit_transfer(value=amount)
 
     # -- 1. Open lease & deposit escrow ---------------------------------------
 
     @gl.public.write.payable
     def open_lease(self, tenant: str, movein_url: str, movein_note: str) -> u256:
-        # Landlord calls this, sending the deposit (payable).
         deposit = gl.message.value
         self._require(deposit > u256(0), "Deposit must be greater than zero")
         self._require(len(movein_url) > 0, "Move-in evidence URL is required")
@@ -134,7 +114,7 @@ class Contract(gl.Contract):
             verdict_landlord_award=u256(0),
             verdict_reason="",
             withdrawable_tenant=u256(0),
-            withdrawable_landlord=u256(0)
+            withdrawable_landlord=u256(0),
         )
 
         lease.movein_evidence.append(
@@ -209,53 +189,34 @@ class Contract(gl.Contract):
     @gl.public.write
     def adjudicate(self, lease_id: u256) -> None:
         lease = self._get_lease(lease_id)
-        print(f"DEBUG: lease_id={lease_id} status={lease.status} type(status)={type(lease.status)}")
         self._require(lease.status == LEASE_DISPUTED, "Lease is not in DISPUTED state")
 
-        deposit_units = lease.deposit
-        deduction_claimed = lease.deduction_claimed
-
-        # Prepare evidence text for LLM. Nondet block cannot access storage,
-        # so we extract fields into local variables to capture in closure.
+        # Read storage BEFORE the nondet block; nondet cannot touch storage.
+        deposit_int = int(lease.deposit)
+        claimed_int = int(lease.deduction_claimed)
         movein_list = [
             {"url": e.url, "note": e.note} for e in lease.movein_evidence
         ]
         moveout_list = [
             {"url": e.url, "note": e.note} for e in lease.moveout_evidence
         ]
-        deposit_int = int(deposit_units)
-        claimed_int = int(deduction_claimed)
 
-        movein_block = ""
-        moveout_block = ""
+        def _render_all(evs):
+            blocks = []
+            for ev in evs:
+                try:
+                    page = gl.nondet.web.render(ev["url"], mode="text")
+                except Exception:
+                    page = "[UNREACHABLE: could not load this evidence URL]"
+                blocks.append(
+                    "URL: " + ev["url"] + "\nNote: " + ev["note"]
+                    + "\nContent:\n" + page[:4000]
+                )
+            return "\n---\n".join(blocks) or "[none]"
 
         def leader_fn() -> typing.Any:
-            nonlocal movein_block, moveout_block
-            # Read evidence URLs directly from the web
-            rendered_movein = []
-            for ev in movein_list:
-                try:
-                    page = gl.nondet.web.render(ev["url"], mode="text")
-                except Exception:
-                    page = "[UNREACHABLE: could not load this evidence URL]"
-                rendered_movein.append(
-                    "URL: " + ev["url"] + "\nNote: " + ev["note"]
-                    + "\nContent:\n" + page[:4000]
-                )
-
-            rendered_moveout = []
-            for ev in moveout_list:
-                try:
-                    page = gl.nondet.web.render(ev["url"], mode="text")
-                except Exception:
-                    page = "[UNREACHABLE: could not load this evidence URL]"
-                rendered_moveout.append(
-                    "URL: " + ev["url"] + "\nNote: " + ev["note"]
-                    + "\nContent:\n" + page[:4000]
-                )
-
-            movein_block = "\n---\n".join(rendered_movein) or "[none]"
-            moveout_block = "\n---\n".join(rendered_moveout) or "[none]"
+            movein_block = _render_all(movein_list)
+            moveout_block = _render_all(moveout_list)
 
             prompt = f"""You are a neutral housing-deposit arbitrator. A landlord held a \
 rental security deposit of {deposit_int} units and wants to deduct {claimed_int} \
@@ -288,14 +249,13 @@ Respond with ONLY a JSON object, no markdown, no extra text:
   "verdict": "<FULL_REFUND | PARTIAL | LANDLORD_FAVORED>",
   "reason": "<2-4 sentence plain-English justification grounded in the evidence>"
 }}"""
-
-            res = gl.nondet.exec_prompt(prompt, response_format="json")
-            return res
+            return gl.nondet.exec_prompt(prompt, response_format="json")
 
         def validator_fn(leader_res: typing.Any) -> bool:
-            # Semantic verification, not just schema checking.
-            # Validator runs their own LLM and agrees only if the leader's split
-            # is reasonable: favors the same party and is within 15% tolerance.
+            # Semantic verification: agree only when the split conserves the
+            # deposit, stays within the claimed cap, favors the same side as
+            # this validator's independent evaluation, and is within a 15%
+            # tolerance band on the landlord award.
             if not isinstance(leader_res, gl.vm.Return):
                 return False
             try:
@@ -315,7 +275,6 @@ Respond with ONLY a JSON object, no markdown, no extra text:
             except Exception:
                 return False
 
-            # Invariants: sum matches deposit, values non-negative, <= claim.
             if l_award < 0 or t_refund < 0:
                 return False
             if l_award > claimed_int:
@@ -323,7 +282,8 @@ Respond with ONLY a JSON object, no markdown, no extra text:
             if l_award + t_refund != deposit_int:
                 return False
 
-            # Independent validation evaluation.
+            movein_block = _render_all(movein_list)
+            moveout_block = _render_all(moveout_list)
             own_prompt = f"""You are independently reviewing a rental deposit dispute. \
 Deposit {deposit_int} units, landlord claims {claimed_int} for damage. Based on the \
 evidence, output ONLY a JSON object:
@@ -343,28 +303,25 @@ MOVE-OUT EVIDENCE:
                     own = json.loads(own)
                 own_award = int(own["fair_landlord_award"])
             except Exception:
-                # Fallback to consistency check if validation LLM fails
                 return True
 
-            # Consensus on meaning: same side favored and difference <= 15% deposit.
             tolerance = max(1, deposit_int * 15 // 100)
             if abs(l_award - own_award) > tolerance:
                 return False
 
             leader_favors_landlord = l_award * 2 > deposit_int
             own_favors_landlord = own_award * 2 > deposit_int
-            
-            # If near the 50/50 boundary, distance check via tolerance is sufficient
-            near_split = abs(l_award - deposit_int // 2) <= tolerance \
+            near_split = (
+                abs(l_award - deposit_int // 2) <= tolerance
                 or abs(own_award - deposit_int // 2) <= tolerance
+            )
             if not near_split and leader_favors_landlord != own_favors_landlord:
                 return False
 
             return True
 
-        result = gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
+        result = gl.vm.run_nondet(leader_fn, validator_fn)
 
-        # Parse consensus result
         verdict = result
         if isinstance(verdict, (bytes, str)):
             verdict = json.loads(verdict)
@@ -373,7 +330,6 @@ MOVE-OUT EVIDENCE:
         t_refund = u256(int(verdict["tenant_refund"]))
         reason = str(verdict.get("reason", ""))
 
-        # Force invariant check before writing state
         self._require(
             l_award + t_refund == lease.deposit,
             "Verdict does not conserve the deposit",
@@ -401,12 +357,12 @@ MOVE-OUT EVIDENCE:
             amount = lease.withdrawable_tenant
             self._require(amount > u256(0), "Nothing to withdraw for tenant")
             lease.withdrawable_tenant = u256(0)
-            DummyContract(lease.tenant).emit_transfer(value=amount)
+            self._pay(lease.tenant, amount)
         elif sender == lease.landlord:
             amount = lease.withdrawable_landlord
             self._require(amount > u256(0), "Nothing to withdraw for landlord")
             lease.withdrawable_landlord = u256(0)
-            DummyContract(lease.landlord).emit_transfer(value=amount)
+            self._pay(lease.landlord, amount)
         else:
             raise Exception("Only a party to this lease can withdraw")
 
