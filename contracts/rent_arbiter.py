@@ -15,8 +15,8 @@ from dataclasses import dataclass
 # turns each dispute into an on-chain AI Jury verdict:
 #
 #   1. Landlord opens a lease, escrowing the deposit in the contract.
-#   2. At move-in: landlord/tenant upload evidence of initial state (URL).
-#   3. At move-out: both parties upload evidence of final state.
+#   2. At move-in: landlord uploads evidence of initial state (URL).
+#   3. At move-out: both parties may add more evidence.
 #   4. One party opens a dispute, specifying the claimed deduction.
 #   5. AI Jury (validators running LLM) reads the evidence URLs directly,
 #      distinguishing normal wear and tear from tenant-caused damage,
@@ -25,6 +25,11 @@ from dataclasses import dataclass
 #
 # Why GenLayer: Subjective decisions on unstructured web data require on-chain
 # LLM execution and web access, which is only possible on GenLayer.
+#
+# Storage note: evidence lists are persisted as JSON strings inside the Lease
+# dataclass because DynArray cannot be constructed from a @dataclass __init__
+# on this Studio build (DynArray() raises TypeError by design). JSON keeps the
+# contract deployable while preserving the same on-chain semantics.
 # =============================================================================
 
 
@@ -37,14 +42,6 @@ LEASE_CLOSED = "CLOSED"
 
 @allow_storage
 @dataclass
-class Evidence:
-    url: str
-    note: str
-    submitted_by: Address
-
-
-@allow_storage
-@dataclass
 class Lease:
     landlord: Address
     tenant: Address
@@ -52,8 +49,9 @@ class Lease:
     status: str
     deduction_claimed: u256
 
-    movein_evidence: DynArray[Evidence]
-    moveout_evidence: DynArray[Evidence]
+    # JSON-serialized list of {"url": str, "note": str, "by": hex_address}
+    movein_evidence_json: str
+    moveout_evidence_json: str
 
     verdict_tenant_refund: u256
     verdict_landlord_award: u256
@@ -61,6 +59,13 @@ class Lease:
 
     withdrawable_tenant: u256
     withdrawable_landlord: u256
+
+
+def _addr_hex(a: Address) -> str:
+    try:
+        return a.as_hex
+    except Exception:
+        return str(a)
 
 
 class Contract(gl.Contract):
@@ -83,6 +88,20 @@ class Contract(gl.Contract):
             raise Exception("Lease not found")
         return self.leases[lease_id]
 
+    def _append_evidence(self, existing_json: str, url: str, note: str, submitted_by: Address) -> str:
+        try:
+            items = json.loads(existing_json) if existing_json else []
+        except Exception:
+            items = []
+        if not isinstance(items, list):
+            items = []
+        items.append({
+            "url": url,
+            "note": note,
+            "by": _addr_hex(submitted_by),
+        })
+        return json.dumps(items)
+
     def _pay(self, recipient: Address, amount: u256) -> None:
         # Native GEN transfer via the standard emit_transfer pattern.
         gl.get_contract_at(recipient).emit_transfer(value=amount)
@@ -102,23 +121,25 @@ class Contract(gl.Contract):
         lease_id = self.next_id
         self.next_id = lease_id + u256(1)
 
+        first_evidence = json.dumps([{
+            "url": movein_url,
+            "note": movein_note,
+            "by": _addr_hex(landlord_addr),
+        }])
+
         lease = Lease(
             landlord=landlord_addr,
             tenant=tenant_addr,
             deposit=deposit,
             status=LEASE_OPEN,
             deduction_claimed=u256(0),
-            movein_evidence=gl.storage.inmem_allocate(DynArray[Evidence]),
-            moveout_evidence=gl.storage.inmem_allocate(DynArray[Evidence]),
+            movein_evidence_json=first_evidence,
+            moveout_evidence_json="[]",
             verdict_tenant_refund=u256(0),
             verdict_landlord_award=u256(0),
             verdict_reason="",
             withdrawable_tenant=u256(0),
             withdrawable_landlord=u256(0),
-        )
-
-        lease.movein_evidence.append(
-            Evidence(url=movein_url, note=movein_note, submitted_by=landlord_addr)
         )
 
         self.leases[lease_id] = lease
@@ -136,8 +157,8 @@ class Contract(gl.Contract):
         )
         self._require(lease.status == LEASE_OPEN, "Lease is not in OPEN state")
         self._require(len(url) > 0, "Evidence URL is required")
-        lease.movein_evidence.append(
-            Evidence(url=url, note=note, submitted_by=sender)
+        lease.movein_evidence_json = self._append_evidence(
+            lease.movein_evidence_json, url, note, sender
         )
 
     # -- 3. Submit move-out evidence ------------------------------------------
@@ -155,8 +176,8 @@ class Contract(gl.Contract):
             "Lease must be OPEN or in MOVEOUT to add move-out evidence",
         )
         self._require(len(url) > 0, "Evidence URL is required")
-        lease.moveout_evidence.append(
-            Evidence(url=url, note=note, submitted_by=sender)
+        lease.moveout_evidence_json = self._append_evidence(
+            lease.moveout_evidence_json, url, note, sender
         )
         lease.status = LEASE_MOVEOUT
 
@@ -171,8 +192,13 @@ class Contract(gl.Contract):
             "Only a party to this lease can open a dispute",
         )
         self._require(lease.status == LEASE_MOVEOUT, "Lease must be in MOVEOUT state")
+
+        try:
+            moveout_items = json.loads(lease.moveout_evidence_json)
+        except Exception:
+            moveout_items = []
         self._require(
-            len(lease.moveout_evidence) > 0,
+            isinstance(moveout_items, list) and len(moveout_items) > 0,
             "Move-out evidence must be submitted before a dispute",
         )
         self._require(deduction_claimed >= 0, "Deduction claimed cannot be negative")
@@ -194,22 +220,27 @@ class Contract(gl.Contract):
         # Read storage BEFORE the nondet block; nondet cannot touch storage.
         deposit_int = int(lease.deposit)
         claimed_int = int(lease.deduction_claimed)
-        movein_list = [
-            {"url": e.url, "note": e.note} for e in lease.movein_evidence
-        ]
-        moveout_list = [
-            {"url": e.url, "note": e.note} for e in lease.moveout_evidence
-        ]
+
+        try:
+            movein_list = json.loads(lease.movein_evidence_json)
+        except Exception:
+            movein_list = []
+        try:
+            moveout_list = json.loads(lease.moveout_evidence_json)
+        except Exception:
+            moveout_list = []
 
         def _render_all(evs):
             blocks = []
             for ev in evs:
+                url = ev.get("url", "")
+                note = ev.get("note", "")
                 try:
-                    page = gl.nondet.web.render(ev["url"], mode="text")
+                    page = gl.nondet.web.render(url, mode="text")
                 except Exception:
                     page = "[UNREACHABLE: could not load this evidence URL]"
                 blocks.append(
-                    "URL: " + ev["url"] + "\nNote: " + ev["note"]
+                    "URL: " + url + "\nNote: " + note
                     + "\nContent:\n" + page[:4000]
                 )
             return "\n---\n".join(blocks) or "[none]"
@@ -252,10 +283,6 @@ Respond with ONLY a JSON object, no markdown, no extra text:
             return gl.nondet.exec_prompt(prompt, response_format="json")
 
         def validator_fn(leader_res: typing.Any) -> bool:
-            # Semantic verification: agree only when the split conserves the
-            # deposit, stays within the claimed cap, favors the same side as
-            # this validator's independent evaluation, and is within a 15%
-            # tolerance band on the landlord award.
             if not isinstance(leader_res, gl.vm.Return):
                 return False
             try:
@@ -374,9 +401,17 @@ MOVE-OUT EVIDENCE:
     @gl.public.view
     def get_lease(self, lease_id: u256) -> str:
         lease = self._get_lease(lease_id)
+        try:
+            movein = json.loads(lease.movein_evidence_json)
+        except Exception:
+            movein = []
+        try:
+            moveout = json.loads(lease.moveout_evidence_json)
+        except Exception:
+            moveout = []
         return json.dumps({
-            "landlord": lease.landlord.as_hex,
-            "tenant": lease.tenant.as_hex,
+            "landlord": _addr_hex(lease.landlord),
+            "tenant": _addr_hex(lease.tenant),
             "deposit": int(lease.deposit),
             "status": lease.status,
             "deduction_claimed": int(lease.deduction_claimed),
@@ -385,14 +420,8 @@ MOVE-OUT EVIDENCE:
             "verdict_reason": lease.verdict_reason,
             "withdrawable_tenant": int(lease.withdrawable_tenant),
             "withdrawable_landlord": int(lease.withdrawable_landlord),
-            "movein_evidence": [
-                {"url": e.url, "note": e.note, "by": e.submitted_by.as_hex}
-                for e in lease.movein_evidence
-            ],
-            "moveout_evidence": [
-                {"url": e.url, "note": e.note, "by": e.submitted_by.as_hex}
-                for e in lease.moveout_evidence
-            ],
+            "movein_evidence": movein,
+            "moveout_evidence": moveout,
         })
 
     @gl.public.view

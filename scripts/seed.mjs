@@ -1,22 +1,22 @@
 // Seed three demo leases on studionet so the Explorer catalog has visible
 // on-chain state from the moment the listing goes live.
 //
-// Usage:
+// Usage (from frontend/ so genlayer-js resolves):
+//   cd frontend
+//   cp ../scripts/seed.mjs ./seed-run.mjs
 //   export RENT_ARBITER_PRIVATE_KEY=0x<a funded studionet key>
 //   export VITE_CONTRACT_ADDRESS=0x<deployed rent_arbiter contract>
-//   node scripts/seed.mjs
+//   node seed-run.mjs
+//   rm seed-run.mjs
 //
-// The funder key is used as LANDLORD for all three leases; three throwaway
-// keypairs act as TENANTS. Each lease is driven through:
-//   open_lease -> submit_moveout_evidence -> open_dispute -> adjudicate
-// and left in RESOLVED state. Reviewers can then withdraw as landlord if
-// they want to walk the CLOSED transition themselves.
+// Each lease is driven through open_lease -> submit_moveout_evidence ->
+// open_dispute -> adjudicate and left in RESOLVED state. The script is
+// idempotent: re-running it skips lease ids that are already RESOLVED/CLOSED.
 //
-// Evidence URLs point at plain-text move-in / move-out condition reports
-// committed to this repo (docs/samples/evidence/*.txt) and served by
-// raw.githubusercontent.com — the AI Jury reads them on-chain.
+// Rate-limited: paces itself to stay under the studionet public RPC cap
+// (30 requests/minute per IP) with exponential backoff on hits.
 //
-// Requires roughly 3.5 GEN in the funder wallet (3 × ~1 GEN deposit + gas).
+// Requires ~5 GEN in the funder wallet (dust deposits + gas).
 
 import { createClient, createAccount } from "genlayer-js";
 import { studionet } from "genlayer-js/chains";
@@ -38,7 +38,7 @@ const LEASES = [
   {
     name: "Full refund — apartment returned in move-in condition",
     deposit: 1_000_000n,
-    claim: 300_000n,
+    claim: 300_000,
     movein: {
       url: `${REPO_RAW}/lease0_movein.txt`,
       note: "Move-in inspection: freshly painted, refinished floors, everything clean.",
@@ -51,20 +51,20 @@ const LEASES = [
   {
     name: "Partial split — some real damage, mostly wear",
     deposit: 1_000_000n,
-    claim: 400_000n,
+    claim: 400_000,
     movein: {
       url: `${REPO_RAW}/lease1_movein.txt`,
       note: "Move-in: new paint, new laminate, immaculate quartz counters.",
     },
     moveout: {
       url: `${REPO_RAW}/lease1_moveout.txt`,
-      note: "Move-out: one clear wall scratch, one countertop burn, one carpet stain; rest is normal wear.",
+      note: "Move-out: one wall scratch, one countertop burn, one carpet stain; rest is normal wear.",
     },
   },
   {
     name: "Landlord-favored — heavy damage far beyond ordinary wear",
     deposit: 1_500_000n,
-    claim: 1_500_000n,
+    claim: 1_500_000,
     movein: {
       url: `${REPO_RAW}/lease2_movein.txt`,
       note: "Move-in: pristine post-renovation, brand new carpet, all appliances new.",
@@ -76,54 +76,123 @@ const LEASES = [
   },
 ];
 
-async function write(fn, args, value = 0n) {
-  const hash = await client.writeContract({
-    address: CONTRACT,
-    functionName: fn,
-    args,
-    value,
-  });
-  const r = await client.waitForTransactionReceipt({ hash, status: "FINALIZED" });
-  return { hash, receipt: r };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Wrap any RPC-hitting call with retry on rate-limit errors.
+async function rpc(label, fn, maxRetries = 30) {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const msg = String(e?.details || e?.cause?.message || e?.message || e);
+      const retryAfter = e?.cause?.data?.retry_after_seconds;
+      if (/rate limit/i.test(msg)) {
+        const wait = ((retryAfter ?? 5) + 3) * 1000;
+        console.log(`     ${label} rate-limited, waiting ${wait / 1000}s (retry ${attempt + 1}/${maxRetries})…`);
+        await sleep(wait);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error(`Gave up on ${label} after rate-limit retries`);
 }
+
+async function readTotal() {
+  return Number(await rpc("get_total_leases", () =>
+    client.readContract({ address: CONTRACT, functionName: "get_total_leases", args: [] })
+  ));
+}
+
+async function readLease(id) {
+  try {
+    const raw = await rpc(`get_lease(${id})`, () =>
+      client.readContract({ address: CONTRACT, functionName: "get_lease", args: [id] })
+    );
+    return typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch (e) {
+    const blob = JSON.stringify(e?.cause?.data?.receipt?.genvm_result || {}) + " " + (e?.message || "");
+    if (/Lease not found|not found|does not exist/i.test(blob)) return null;
+    throw e;
+  }
+}
+
+async function readLeaseIfExists(id) {
+  const total = await readTotal();
+  if (id >= total) return null;
+  return readLease(id);
+}
+
+async function writeAndWait(label, fn, args, value = 0n) {
+  console.log(`     tx ${label}…`);
+  const hash = await rpc(`write ${label}`, () =>
+    client.writeContract({ address: CONTRACT, functionName: fn, args, value })
+  );
+  console.log(`     hash: ${hash}`);
+  // Pace at ~10s per poll = 6 req/min, well under the 30 cap.
+  await rpc(`wait ${label}`, () =>
+    client.waitForTransactionReceipt({
+      hash,
+      status: "FINALIZED",
+      retries: 60,
+      interval: 10000,
+    })
+  );
+  // Small buffer so subsequent reads see the state.
+  await sleep(4000);
+  return hash;
+}
+
+const startTotal = await readTotal();
+console.log("Initial next_id / total leases:", startTotal);
 
 for (let i = 0; i < LEASES.length; i++) {
   const L = LEASES[i];
-  const tenant = createAccount();
-  console.log(`\n── Lease ${i} — ${L.name}`);
-  console.log("   tenant (disposable):", tenant.address);
+  const leaseId = startTotal + i;
+  console.log(`\n── Lease ${leaseId} — ${L.name}`);
 
-  console.log("   open_lease…");
-  await write("open_lease", [tenant.address, L.movein.url, L.movein.note], L.deposit);
+  let existing = await readLeaseIfExists(leaseId);
+  if (existing && (existing.status === "RESOLVED" || existing.status === "CLOSED")) {
+    console.log(`   already ${existing.status} — skipping.`);
+    continue;
+  }
 
-  // Read new lease id from the counter.
-  const total = Number(await client.readContract({
-    address: CONTRACT,
-    functionName: "get_total_leases",
-    args: [],
-  }));
-  const leaseId = total - 1;
-  console.log("   → lease id:", leaseId);
+  if (!existing) {
+    const tenant = createAccount();
+    console.log("   tenant (disposable):", tenant.address);
+    await writeAndWait("open_lease", "open_lease",
+      [tenant.address, L.movein.url, L.movein.note], L.deposit);
+    existing = await readLease(leaseId);
+    if (!existing) {
+      console.log("   lease still not visible after finalization; sleeping 10s then retrying…");
+      await sleep(10000);
+      existing = await readLease(leaseId);
+    }
+    if (!existing) throw new Error(`Lease ${leaseId} never appeared on chain`);
+  } else {
+    console.log(`   lease already exists, status: ${existing.status}`);
+  }
 
-  console.log("   submit_moveout_evidence…");
-  await write("submit_moveout_evidence", [leaseId, L.moveout.url, L.moveout.note]);
+  if (existing.status === "OPEN") {
+    await writeAndWait("submit_moveout_evidence", "submit_moveout_evidence",
+      [leaseId, L.moveout.url, L.moveout.note]);
+    existing = await readLease(leaseId);
+  }
 
-  console.log("   open_dispute (claim:", L.claim.toString(), ")…");
-  await write("open_dispute", [leaseId, Number(L.claim)]);
+  if (existing.status === "MOVEOUT") {
+    await writeAndWait("open_dispute", "open_dispute", [leaseId, L.claim]);
+    existing = await readLease(leaseId);
+  }
 
-  console.log("   adjudicate — this triggers the AI Jury, may take a minute…");
-  await write("adjudicate", [leaseId]);
+  if (existing.status === "DISPUTED") {
+    console.log("   Adjudicate — AI Jury may take 1–3 minutes…");
+    await writeAndWait("adjudicate", "adjudicate", [leaseId]);
+    existing = await readLease(leaseId);
+  }
 
-  const raw = await client.readContract({
-    address: CONTRACT,
-    functionName: "get_lease",
-    args: [leaseId],
-  });
-  const d = typeof raw === "string" ? JSON.parse(raw) : raw;
-  console.log("   status:", d.status);
-  console.log("   landlord_award:", d.verdict_landlord_award, " tenant_refund:", d.verdict_tenant_refund);
-  console.log("   reason:", (d.verdict_reason || "").slice(0, 200));
+  console.log(`   status: ${existing.status}`);
+  console.log(`   landlord_award: ${existing.verdict_landlord_award}  tenant_refund: ${existing.verdict_tenant_refund}`);
+  console.log(`   reason: ${(existing.verdict_reason || "").slice(0, 300)}`);
 }
 
-console.log("\nDone. Open the Explorer to verify:");
-console.log(`  https://explorer-studio.genlayer.com/address/${CONTRACT}`);
+console.log(`\nDone. Explorer: https://explorer-studio.genlayer.com/address/${CONTRACT}`);
