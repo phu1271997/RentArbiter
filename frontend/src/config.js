@@ -6,5 +6,5 @@
 //   CHAIN = "studio"    -> GenLayer Studio Network (studionet)
 //   CHAIN = "simulator" -> localnet / simulator
 
-export const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "0x4600561eBA968441BD10c9433eDa97cdBc6Ede25";
+export const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "0xcF2Db5dF30200eF309b3451118BF0A8dc9E31E92";
 export const CHAIN = import.meta.env.VITE_CHAIN || "studio";

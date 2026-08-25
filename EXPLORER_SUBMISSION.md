@@ -82,9 +82,9 @@ Click **Request Adjudication**. This is the AI Jury run — it takes 1–2 minut
 Look up Verdict → Refresh List shows three RESOLVED leases with distinct verdicts: one FULL_REFUND, one PARTIAL, one LANDLORD_FAVORED. Each verdict has landlord_award + tenant_refund summing to the deposit, plus a plain-English reason quoting specific evidence — proof validators read the URLs on-chain, not hardcoded. Explorer address page shows `adjudicate` transactions with `GENVM RESULT: SUCCESS` and `CONSENSUS RESULT: Accepted`.
 
 ## Contract link
-`https://explorer-studio.genlayer.com/address/0x4600561eBA968441BD10c9433eDa97cdBc6Ede25`
+`https://explorer-studio.genlayer.com/address/0xcF2Db5dF30200eF309b3451118BF0A8dc9E31E92`
 
-- **Address:** `0x4600561eBA968441BD10c9433eDa97cdBc6Ede25`
+- **Address:** `0xcF2Db5dF30200eF309b3451118BF0A8dc9E31E92`
 - **Network:** studionet (GenLayer Studio hosted)
 - **Status:** **Preview** (studionet ≠ testnet)
 - **Verify before submit:** open the Explorer link in a real browser and confirm you see at least one `adjudicate` transaction with `Result: SUCCESS` and `Consensus: Accepted`.
